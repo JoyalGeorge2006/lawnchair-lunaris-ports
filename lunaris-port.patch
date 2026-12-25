@@ -182,7 +182,7 @@ index f56c7a2..7be4ee2 100644
      }
  
 diff --git a/src/com/android/launcher3/BubbleTextView.java b/src/com/android/launcher3/BubbleTextView.java
-index 44e49f3..7a75197 100644
+index 44e49f3..5851957 100644
 --- a/src/com/android/launcher3/BubbleTextView.java
 +++ b/src/com/android/launcher3/BubbleTextView.java
 @@ -71,6 +71,9 @@ import android.view.MotionEvent;
@@ -211,7 +211,7 @@ index 44e49f3..7a75197 100644
 +        boolean wasPressed = mIcon != null && mIcon.isPressed;
 +        super.drawableStateChanged();
 +        if (mIcon == null || mIcon.isPressed == wasPressed || !mIcon.isVisible()
-+                || !mIcon.isAnimationEnabled || !android.animation.ValueAnimator.areAnimatorsEnabled()
++                || !mIcon.isAnimationEnabled() || !android.animation.ValueAnimator.areAnimatorsEnabled()
 +                || !(getTag() instanceof ItemInfoWithIcon)
 +                || !(mDisplay == DISPLAY_WORKSPACE || mDisplay == DISPLAY_FOLDER
 +                        || mDisplay == DISPLAY_ALL_APPS || mDisplay == DISPLAY_DRAWER_FOLDER
