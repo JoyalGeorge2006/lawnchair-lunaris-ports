@@ -1,8 +1,6 @@
 name: build-lunaris-ports
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -43,29 +41,45 @@ jobs:
 
       - name: Build
         working-directory: src
-        run: ./gradlew assembleLawnWithQuickstepGithubDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleLawnWithQuickstepGithubDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle.log
+
+      - name: Publish build log on failure
+        if: failure()
+        run: |
+          { grep -nE "error:|e: file|What went wrong|Execution failed|FAILURE" -A6 /tmp/gradle.log || true; echo "----- tail -----"; tail -120 /tmp/gradle.log; } > patchrepo/build-log.txt
+          cd patchrepo
+          git config user.name "ci"
+          git config user.email "ci@users.noreply.github.com"
+          git add -f build-log.txt
+          git commit -m "build log" || true
+          git push || true
 
       - name: Collect APK and checksum
+        if: success()
         run: |
           mkdir -p out
           find src/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
           cd out && sha256sum *.apk > SHA256SUMS && cat SHA256SUMS && ls -la
 
       - name: Upload artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: lawnchair-lunaris-debug
           path: out/*
 
       - name: Publish release with the APK
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Lunaris port build ${{ github.run_number }}
           body: |
-            Lawnchair 16 beta 1 with two behaviours ported from Lunaris AOSP's Launcher3:
-            elastic press feedback on icons, and icon landing impact on app close (with a
-            switch in Home screen settings). Installs as app.lawnchair.github.debug beside
-            any other launcher.
+            Personal build of Lawnchair 16 beta 1 with two behaviours ported from Lunaris AOSP's
+            Launcher3: elastic press feedback on icons, and icon landing impact on app close
+            (switch in Home screen settings). Installs as app.lawnchair.github.debug beside any
+            other launcher. Not an official Lawnchair release; Lawnchair is Apache-2.0.
           files: out/*
           draft: false
