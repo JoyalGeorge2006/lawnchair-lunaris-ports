@@ -409,18 +409,20 @@ index a0069e4..b464b7e 100644
          @JvmField
          val WORKSPACE_SIZE =
 diff --git a/src/com/android/launcher3/ShortcutAndWidgetContainer.java b/src/com/android/launcher3/ShortcutAndWidgetContainer.java
-index 1bf80c4..a7a3a79 100644
+index 1bf80c4..9931b38 100644
 --- a/src/com/android/launcher3/ShortcutAndWidgetContainer.java
 +++ b/src/com/android/launcher3/ShortcutAndWidgetContainer.java
-@@ -30,6 +30,7 @@ import android.graphics.Point;
+@@ -29,7 +29,9 @@ import android.content.Context;
+ import android.graphics.Point;
  import android.graphics.PointF;
  import android.graphics.Rect;
++import android.os.Build;
  import android.os.Trace;
 +import android.animation.ValueAnimator;
  import android.view.MotionEvent;
  import android.view.View;
  import android.view.ViewGroup;
-@@ -58,6 +59,8 @@ public class ShortcutAndWidgetContainer extends ViewGroup implements FolderIcon.
+@@ -58,6 +60,8 @@ public class ShortcutAndWidgetContainer extends ViewGroup implements FolderIcon.
  
      @ContainerType
      private final int mContainerType;
@@ -429,12 +431,15 @@ index 1bf80c4..a7a3a79 100644
      private final WallpaperManager mWallpaperManager;
  
      private int mCellWidth;
-@@ -290,7 +293,36 @@ public class ShortcutAndWidgetContainer extends ViewGroup implements FolderIcon.
+@@ -289,8 +293,40 @@ public class ShortcutAndWidgetContainer extends ViewGroup implements FolderIcon.
+         }
      }
  
-     @Override
 +    boolean supportsLandingImpact() {
-+        return (mContainerType == WORKSPACE || mContainerType == HOTSEAT)
++        // View#setAnimationMatrix is API 29, so older devices get no landing impact rather than
++        // a crash.
++        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
++                && (mContainerType == WORKSPACE || mContainerType == HOTSEAT)
 +                && ValueAnimator.areAnimatorsEnabled()
 +                && LauncherPrefs.ICON_LANDING_IMPACT.get(getContext());
 +    }
@@ -459,6 +464,7 @@ index 1bf80c4..a7a3a79 100644
 +        super.onDetachedFromWindow();
 +    }
 +
+     @Override
      public boolean onInterceptTouchEvent(MotionEvent ev) {
 +        if (ev.getActionMasked() == ACTION_DOWN && mLandingImpact != null) {
 +            mLandingImpact.cancel();
