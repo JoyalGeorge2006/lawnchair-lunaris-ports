@@ -1,0 +1,468 @@
+diff --git a/lawnchair/res/values/strings.xml b/lawnchair/res/values/strings.xml
+index 274ecfb..954335b 100644
+--- a/lawnchair/res/values/strings.xml
++++ b/lawnchair/res/values/strings.xml
+@@ -1111,4 +1111,6 @@
+     <string name="lawnchair_action_failed">Failed to trigger action</string>
+ 
+     <string name="please_wait">Please wait…</string>
++    <string name="icon_landing_impact_title">Icon landing impact</string>
++    <string name="icon_landing_impact_summary">Squash the app icon and push nearby icons when an app closes back to the home screen</string>
+ </resources>
+diff --git a/lawnchair/src/app/lawnchair/ui/preferences/destinations/HomeScreenPreferences.kt b/lawnchair/src/app/lawnchair/ui/preferences/destinations/HomeScreenPreferences.kt
+index 4d48b6f..0fea296 100644
+--- a/lawnchair/src/app/lawnchair/ui/preferences/destinations/HomeScreenPreferences.kt
++++ b/lawnchair/src/app/lawnchair/ui/preferences/destinations/HomeScreenPreferences.kt
+@@ -22,7 +22,9 @@ import android.hardware.SensorManager
+ import android.widget.Toast
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+@@ -49,6 +51,7 @@ import app.lawnchair.ui.preferences.components.layout.PreferenceGroup
+ import app.lawnchair.ui.preferences.components.layout.PreferenceLayout
+ import app.lawnchair.ui.preferences.navigation.HomeScreenGrid
+ import app.lawnchair.util.collectAsStateBlocking
++import com.android.launcher3.LauncherPrefs
+ import com.android.launcher3.LauncherAppState
+ import com.android.launcher3.LauncherSettings
+ import com.android.launcher3.R
+@@ -90,6 +93,20 @@ fun HomeScreenPreferences(
+         }
+ 
+         PreferenceGroup(heading = stringResource(id = R.string.general_label)) {
++            val landingImpactContext = LocalContext.current
++            var landingImpactEnabled by remember {
++                mutableStateOf(LauncherPrefs.ICON_LANDING_IMPACT.get(landingImpactContext))
++            }
++            SwitchPreference(
++                checked = landingImpactEnabled,
++                onCheckedChange = {
++                    landingImpactEnabled = it
++                    LauncherPrefs.get(landingImpactContext)
++                        .put(LauncherPrefs.ICON_LANDING_IMPACT, it)
++                },
++                label = stringResource(id = R.string.icon_landing_impact_title),
++                description = stringResource(id = R.string.icon_landing_impact_summary),
++            )
+             val addIconToHomeAdapter = prefs.addIconToHome.getAdapter()
+             val isDeckLayoutAdapter = prefs2.deckLayout.getAdapter()
+             ExpandAndShrink(visible = !isDeckLayoutAdapter.state.value) {
+diff --git a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+index 5c4e6e0..554822d 100644
+--- a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
++++ b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+@@ -122,6 +122,7 @@ import com.android.app.animation.Animations;
+ import com.android.app.animation.Interpolators;
+ import com.android.internal.jank.Cuj;
+ import com.android.internal.util.LatencyTracker;
++import com.android.launcher3.BubbleTextView;
+ import com.android.launcher3.DeviceProfile.OnDeviceProfileChangeListener;
+ import com.android.launcher3.LauncherAnimationRunner.RemoteAnimationFactory;
+ import com.android.launcher3.anim.AnimationSuccessListener;
+@@ -1502,6 +1503,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+                 new Rect(0, 0, mDeviceProfile.getDeviceProperties().getWidthPx(), mDeviceProfile.getDeviceProperties().getHeightPx());
+         if (floatingIconView != null) {
+             anim.addAnimatorListener(floatingIconView);
++            if (launcherView instanceof BubbleTextView icon && icon.supportsLandingImpact()) {
++                anim.setOnSettledListener(icon::playLandingImpact);
++            }
+             floatingIconView.setOnTargetChangeListener(anim::onTargetPositionChanged);
+             floatingIconView.setFastFinishRunnable(anim::end);
+             FloatingIconView finalFloatingIconView = floatingIconView;
+diff --git a/quickstep/src/com/android/quickstep/LauncherSwipeHandlerV2.java b/quickstep/src/com/android/quickstep/LauncherSwipeHandlerV2.java
+index 85a677f..758ab7e 100644
+--- a/quickstep/src/com/android/quickstep/LauncherSwipeHandlerV2.java
++++ b/quickstep/src/com/android/quickstep/LauncherSwipeHandlerV2.java
+@@ -37,6 +37,7 @@ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ 
+ import com.android.app.animation.Interpolators;
++import com.android.launcher3.BubbleTextView;
+ import com.android.launcher3.LauncherState;
+ import com.android.launcher3.anim.AnimatorPlaybackController;
+ import com.android.launcher3.model.data.ItemInfo;
+@@ -184,6 +185,9 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
+                 super.setAnimation(anim);
+                 mSiblingAnimation = anim;
+                 mSiblingAnimation.addAnimatorListener(floatingIconView);
++                if (workspaceView instanceof BubbleTextView icon && icon.supportsLandingImpact()) {
++                    mSiblingAnimation.setOnSettledListener(icon::playLandingImpact);
++                }
+                 floatingIconView.setOnTargetChangeListener(
+                         mSiblingAnimation::onTargetPositionChanged);
+                 floatingIconView.setFastFinishRunnable(mSiblingAnimation::end);
+diff --git a/quickstep/src/com/android/quickstep/util/RectFSpringAnim.java b/quickstep/src/com/android/quickstep/util/RectFSpringAnim.java
+index f56c7a2..7be4ee2 100644
+--- a/quickstep/src/com/android/quickstep/util/RectFSpringAnim.java
++++ b/quickstep/src/com/android/quickstep/util/RectFSpringAnim.java
+@@ -113,6 +113,8 @@ public class RectFSpringAnim extends ReleaseCheck {
+     private boolean mRectXAnimEnded;
+     private boolean mRectYAnimEnded;
+     private boolean mRectScaleAnimEnded;
++    @Nullable private OnSettledListener mOnSettled;
++    private float mStartSpeed;
+ 
+     private float mMinVisChange;
+     private int mMaxVelocityPxPerS;
+@@ -233,18 +235,30 @@ public class RectFSpringAnim extends ReleaseCheck {
+         mAnimatorListeners.add(animatorListener);
+     }
+ 
++    /** Notified once, when the animation has genuinely settled on its target. */
++    public interface OnSettledListener {
++        void onSettled(float travelX, float travelY, float speedPxPerMs);
++    }
++
++    public void setOnSettledListener(OnSettledListener listener) {
++        mOnSettled = listener;
++    }
++
+     /**
+      * Starts the fling/spring animation.
+      * @param context The activity context.
+      * @param velocityPxPerMs Velocity of swipe in px/ms.
+      */
+     public void start(Context context, @Nullable DeviceProfile profile, PointF velocityPxPerMs) {
++        if (mOnSettled != null) mStartSpeed = velocityPxPerMs.length();
+         // Only tell caller that we ended if both x and y animations have ended.
+         OnAnimationEndListener onXEndListener = ((animation, canceled, centerX, velocityX) -> {
++            if (canceled) mOnSettled = null;
+             mRectXAnimEnded = true;
+             maybeOnEnd();
+         });
+         OnAnimationEndListener onYEndListener = ((animation, canceled, centerY, velocityY) -> {
++            if (canceled) mOnSettled = null;
+             mRectYAnimEnded = true;
+             maybeOnEnd();
+         });
+@@ -310,6 +324,7 @@ public class RectFSpringAnim extends ReleaseCheck {
+                             .setMaxValue(1f)
+                             .setMinimumVisibleChange(minVisibleChange)
+                             .addEndListener((animation, canceled, value, velocity) -> {
++                                if (canceled) mOnSettled = null;
+                                 mRectScaleAnimEnded = true;
+                                 maybeOnEnd();
+                             });
+@@ -359,6 +374,7 @@ public class RectFSpringAnim extends ReleaseCheck {
+                     .setMaxValue(1f)
+                     .setMinimumVisibleChange(minVisibleChange)
+                     .addEndListener((animation, canceled, value, velocity) -> {
++                        if (canceled) mOnSettled = null;
+                         mRectScaleAnimEnded = true;
+                         maybeOnEnd();
+                     });
+@@ -377,6 +393,9 @@ public class RectFSpringAnim extends ReleaseCheck {
+     }
+ 
+     public void end() {
++        // Any forced finish (fast swipe, cancel, teardown) drops the landing callback: an icon
++        // that never gets its impact is fine, an icon left mid-animation is not.
++        mOnSettled = null;
+         if (mAnimsStarted) {
+             if (enableScalingRevealHomeAnimation()) {
+                 if (mRectXSpring.canSkipToEnd()) {
+@@ -453,9 +472,14 @@ public class RectFSpringAnim extends ReleaseCheck {
+         if (mAnimsStarted && isEnded()) {
+             mAnimsStarted = false;
+             setCanRelease(true);
++            OnSettledListener settled = mOnSettled;
++            mOnSettled = null;
++            float dx = mTargetRect.centerX() - mStartRect.centerX();
++            float dy = mTargetRect.centerY() - mStartRect.centerY();
+             for (Animator.AnimatorListener animatorListener : mAnimatorListeners) {
+                 animatorListener.onAnimationEnd(null);
+             }
++            if (settled != null) settled.onSettled(dx, dy, mStartSpeed);
+         }
+     }
+ 
+diff --git a/src/com/android/launcher3/BubbleTextView.java b/src/com/android/launcher3/BubbleTextView.java
+index 44e49f3..7a75197 100644
+--- a/src/com/android/launcher3/BubbleTextView.java
++++ b/src/com/android/launcher3/BubbleTextView.java
+@@ -71,6 +71,9 @@ import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewDebug;
+ import android.view.accessibility.AccessibilityNodeInfo;
++import android.view.animation.AccelerateInterpolator;
++import android.view.animation.Interpolator;
++import android.view.animation.OvershootInterpolator;
+ import android.widget.TextView;
+ 
+ import androidx.annotation.DrawableRes;
+@@ -680,6 +683,54 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
+         }
+     }
+ 
++    // ---- Lunaris ports ----------------------------------------------------
++    // Elastic press feedback on icons (Lunaris 620fa59e93): press shrinks the icon fast, release
++    // springs back past 1.0. Lawnchair's FastBitmapDrawable already runs its own press scale, so
++    // this cancels and retargets that animator instead of adding a second one.
++    private static final Interpolator ICON_PRESS = new AccelerateInterpolator(1.8f);
++    private static final Interpolator ICON_RELEASE = new OvershootInterpolator(2.5f);
++
++    @Override
++    protected void drawableStateChanged() {
++        boolean wasPressed = mIcon != null && mIcon.isPressed;
++        super.drawableStateChanged();
++        if (mIcon == null || mIcon.isPressed == wasPressed || !mIcon.isVisible()
++                || !mIcon.isAnimationEnabled || !android.animation.ValueAnimator.areAnimatorsEnabled()
++                || !(getTag() instanceof ItemInfoWithIcon)
++                || !(mDisplay == DISPLAY_WORKSPACE || mDisplay == DISPLAY_FOLDER
++                        || mDisplay == DISPLAY_ALL_APPS || mDisplay == DISPLAY_DRAWER_FOLDER
++                        || mDisplay == DISPLAY_PREDICTION_ROW)) {
++            return;
++        }
++        ObjectAnimator scale = mIcon.scaleAnimation;
++        if (scale == null || mIcon.isHovered) return;
++        float current = mIcon.getAnimatedScale();
++        scale.cancel();
++        scale.setFloatValues(current, mIcon.isPressed ? 0.87f : 1f);
++        scale.setDuration(mIcon.isPressed ? 75 : 320);
++        scale.setInterpolator(mIcon.isPressed ? ICON_PRESS : ICON_RELEASE);
++        scale.start();
++    }
++
++    /**
++     * Landing impact on home icons (Lunaris d86f216df0 / d166c48365 / d9e809fec9).
++     * Returns false for anything the effect does not apply to, so callers never hold a listener
++     * that can never fire.
++     */
++    public boolean supportsLandingImpact() {
++        if (!(getParent() instanceof ShortcutAndWidgetContainer container)) return false;
++        if (getTag() instanceof ItemInfo info && (info.spanX > 1 || info.spanY > 1)) return false;
++        return container.supportsLandingImpact();
++    }
++
++    public void playLandingImpact(float dx, float dy, float speedPxPerMs) {
++        if (getParent() instanceof ShortcutAndWidgetContainer container && mIsIconVisible
++                && isShown() && !isPressed() && supportsLandingImpact()) {
++            container.playLandingImpact(this, dx, dy, speedPxPerMs);
++        }
++    }
++    // ---- end Lunaris ports ------------------------------------------------
++
+     @Override
+     protected int[] onCreateDrawableState(int extraSpace) {
+         final int[] drawableState = super.onCreateDrawableState(extraSpace + 1);
+diff --git a/src/com/android/launcher3/IconLandingImpact.java b/src/com/android/launcher3/IconLandingImpact.java
+new file mode 100644
+index 0000000..8f35eab
+--- /dev/null
++++ b/src/com/android/launcher3/IconLandingImpact.java
+@@ -0,0 +1,140 @@
++/*
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.launcher3;
++
++import static com.android.app.animation.Interpolators.LINEAR;
++
++import android.animation.Animator;
++import android.animation.AnimatorListenerAdapter;
++import android.animation.ValueAnimator;
++import android.graphics.Matrix;
++import android.graphics.Rect;
++import android.view.View;
++
++/**
++ * Squash-and-push pulse played on a home screen icon when an app closes back onto it.
++ *
++ * Ported from Lunaris AOSP packages_apps_Launcher3 16.2 (commits d86f216df0, d166c48365,
++ * d9e809fec9), with the app-animation-speed hook dropped: the animator runs for TOTAL_MS and
++ * Android applies the phone's own animator duration scale to it, so 0.5x and "animations off"
++ * are honoured without reading any launcher setting.
++ *
++ * Safety: every exit path (end, cancel, detach, touch down, recycled view) clears the matrices it
++ * set. If the app-close transition never settles, nothing is left squashed.
++ */
++final class IconLandingImpact extends AnimatorListenerAdapter {
++    private static final int PULSE_MS = 365;
++    private static final int LAST_DELAY_MS = 35;
++    private static final int TOTAL_MS = PULSE_MS + LAST_DELAY_MS;
++    private static final int MAX_NEIGHBORS = 8;
++
++    private final ValueAnimator mClock = ValueAnimator.ofFloat(0f, 1f);
++    private final Matrix mMatrix = new Matrix();
++    private final Rect mBounds = new Rect();
++    private final View[] mNeighbors = new View[MAX_NEIGHBORS];
++    private final float[] mOffsetX = new float[MAX_NEIGHBORS];
++    private final float[] mOffsetY = new float[MAX_NEIGHBORS];
++    private final int[] mDelay = new int[MAX_NEIGHBORS];
++    private int mCount;
++    private BubbleTextView mTarget;
++    private float mPivotX;
++    private float mPivotY;
++    private float mAngle;
++    private float mCompression;
++
++    IconLandingImpact() {
++        mClock.setDuration(TOTAL_MS);
++        mClock.setInterpolator(LINEAR);
++        mClock.addUpdateListener(a -> apply(a.getAnimatedFraction() * TOTAL_MS));
++        mClock.addListener(this);
++    }
++
++    void start(ShortcutAndWidgetContainer parent, BubbleTextView target, int pitchX, int pitchY,
++            float dx, float dy, float speedPxPerMs) {
++        cancel();
++        if (!ValueAnimator.areAnimatorsEnabled()) return;
++        if (target.getAnimationMatrix() != null || target.getAnimation() != null) return;
++        if (pitchX <= 0 || pitchY <= 0) return;
++
++        float density = target.getResources().getDisplayMetrics().density;
++        float strength = Math.min(1f, speedPxPerMs / (2f * density));
++        mCompression = 0.08f + 0.04f * strength;
++        mAngle = dx == 0f && dy == 0f ? 90f : (float) Math.toDegrees(Math.atan2(dy, dx));
++        mTarget = target;
++        target.getIconBounds(mBounds);
++        mPivotX = mBounds.exactCenterX();
++        mPivotY = mBounds.exactCenterY();
++        float centerX = target.getLeft() + mPivotX;
++        float centerY = target.getTop() + mPivotY;
++
++        for (int i = 0; i < parent.getChildCount() && mCount < MAX_NEIGHBORS; i++) {
++            View child = parent.getChildAt(i);
++            if (!(child instanceof BubbleTextView icon) || child == target
++                    || child.getVisibility() != View.VISIBLE || child.isPressed()
++                    || !icon.supportsLandingImpact()) continue;
++            icon.getIconBounds(mBounds);
++            float x = child.getLeft() + mBounds.exactCenterX() - centerX;
++            float y = child.getTop() + mBounds.exactCenterY() - centerY;
++            float distance = (float) Math.hypot(x / pitchX, y / pitchY);
++            if (distance < 0.5f || distance > 1.55f || child.getAnimation() != null
++                    || child.getAnimationMatrix() != null) continue;
++            boolean diagonal = distance > 1.2f;
++            float dp = diagonal ? 1f + 2f * strength : 3f + 3f * strength;
++            float scale = dp * density / (float) Math.hypot(x, y);
++            mNeighbors[mCount] = child;
++            mOffsetX[mCount] = x * scale;
++            mOffsetY[mCount] = y * scale;
++            mDelay[mCount++] = diagonal ? LAST_DELAY_MS : 15;
++        }
++        mClock.start();
++    }
++
++    private static float pulse(float ms) {
++        if (ms <= 0f || ms >= PULSE_MS) return 0f;
++        float t = ms / PULSE_MS;
++        float rest = 1f - t;
++        return 16.91f * t * rest * rest * rest * (1f - 2.4f * t);
++    }
++
++    private void apply(float ms) {
++        if (mTarget == null) return;
++        if (!mTarget.isAttachedToWindow() || !mTarget.isShown()) {
++            cancel();
++            return;
++        }
++        float squash = mCompression * pulse(ms);
++        mMatrix.setScale(1f - squash, 1f + 0.4f * squash, mPivotX, mPivotY);
++        mMatrix.preRotate(-mAngle, mPivotX, mPivotY);
++        mMatrix.postRotate(mAngle, mPivotX, mPivotY);
++        mTarget.setAnimationMatrix(mMatrix);
++        for (int i = 0; i < mCount; i++) {
++            if (ms < mDelay[i]) continue;
++            float wave = pulse(ms - mDelay[i]);
++            mMatrix.setTranslate(mOffsetX[i] * wave, mOffsetY[i] * wave);
++            mNeighbors[i].setAnimationMatrix(mMatrix);
++        }
++    }
++
++    void cancel() {
++        mClock.cancel();
++    }
++
++    @Override
++    public void onAnimationEnd(Animator animation) {
++        clear();
++    }
++
++    private void clear() {
++        if (mTarget != null) {
++            mTarget.setAnimationMatrix(null);
++            mTarget = null;
++        }
++        for (int i = 0; i < mCount; i++) {
++            if (mNeighbors[i] != null) mNeighbors[i].setAnimationMatrix(null);
++            mNeighbors[i] = null;
++        }
++        mCount = 0;
++    }
++}
+diff --git a/src/com/android/launcher3/LauncherPrefs.kt b/src/com/android/launcher3/LauncherPrefs.kt
+index a0069e4..b464b7e 100644
+--- a/src/com/android/launcher3/LauncherPrefs.kt
++++ b/src/com/android/launcher3/LauncherPrefs.kt
+@@ -241,6 +241,7 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
+         @JvmField
+         val ENABLE_TWOLINE_ALLAPPS_TOGGLE = backedUpItem("pref_enable_two_line_toggle", false)
+         @JvmField val PROMISE_ICON_IDS = nonRestorableItem(InstallSessionHelper.PROMISE_ICON_IDS, "")
++        @JvmField val ICON_LANDING_IMPACT = backedUpItem("pref_icon_landing_impact", true)
+         @JvmField val WORK_EDU_STEP = backedUpItem("showed_work_profile_edu", 0)
+         @JvmField
+         val WORKSPACE_SIZE =
+diff --git a/src/com/android/launcher3/ShortcutAndWidgetContainer.java b/src/com/android/launcher3/ShortcutAndWidgetContainer.java
+index 1bf80c4..a7a3a79 100644
+--- a/src/com/android/launcher3/ShortcutAndWidgetContainer.java
++++ b/src/com/android/launcher3/ShortcutAndWidgetContainer.java
+@@ -30,6 +30,7 @@ import android.graphics.Point;
+ import android.graphics.PointF;
+ import android.graphics.Rect;
+ import android.os.Trace;
++import android.animation.ValueAnimator;
+ import android.view.MotionEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+@@ -58,6 +59,8 @@ public class ShortcutAndWidgetContainer extends ViewGroup implements FolderIcon.
+ 
+     @ContainerType
+     private final int mContainerType;
++
++    @Nullable private IconLandingImpact mLandingImpact;
+     private final WallpaperManager mWallpaperManager;
+ 
+     private int mCellWidth;
+@@ -290,7 +293,36 @@ public class ShortcutAndWidgetContainer extends ViewGroup implements FolderIcon.
+     }
+ 
+     @Override
++    boolean supportsLandingImpact() {
++        return (mContainerType == WORKSPACE || mContainerType == HOTSEAT)
++                && ValueAnimator.areAnimatorsEnabled()
++                && LauncherPrefs.ICON_LANDING_IMPACT.get(getContext());
++    }
++
++    void playLandingImpact(BubbleTextView icon, float dx, float dy, float speedPxPerMs) {
++        if (!supportsLandingImpact() || !isAttachedToWindow()
++                || mCellWidth <= 0 || mCellHeight <= 0 || mBorderSpace == null) return;
++        if (mLandingImpact == null) mLandingImpact = new IconLandingImpact();
++        mLandingImpact.start(this, icon, mCellWidth + mBorderSpace.x,
++                mCellHeight + mBorderSpace.y, dx, dy, speedPxPerMs);
++    }
++
++    @Override
++    public void onViewRemoved(View child) {
++        if (mLandingImpact != null) mLandingImpact.cancel();
++        super.onViewRemoved(child);
++    }
++
++    @Override
++    protected void onDetachedFromWindow() {
++        if (mLandingImpact != null) mLandingImpact.cancel();
++        super.onDetachedFromWindow();
++    }
++
+     public boolean onInterceptTouchEvent(MotionEvent ev) {
++        if (ev.getActionMasked() == ACTION_DOWN && mLandingImpact != null) {
++            mLandingImpact.cancel();
++        }
+         if (ev.getAction() == ACTION_DOWN && getAlpha() == 0) {
+             // Dont let children handle touch, if we are not visible.
+             return true;
